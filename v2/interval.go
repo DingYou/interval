@@ -97,6 +97,25 @@ func (i Interval[T]) Bounds() (lower, upper Bound[T], ok bool) {
 // False does not promise a member exists: for example (1,2) over integers has none.
 func (i Interval[T]) IsCanonicalEmpty() bool { return i.compare == nil }
 
+// ClosedPoint returns the lower endpoint and true if both endpoints are finite,
+// inclusive, and compare equal. Otherwise it returns the zero value and false.
+// The result depends only on the bounds and the comparison function.
+func (i Interval[T]) ClosedPoint() (T, bool) {
+	if i.IsCanonicalEmpty() || !i.lower.IsInclusive() || !i.upper.IsInclusive() ||
+		i.compare(i.lower.value, i.upper.value) != 0 {
+		var zero T
+		return zero, false
+	}
+	return i.lower.value, true
+}
+
+// IsFullyUnbounded reports whether both bounds are unbounded. It returns false
+// for the canonical empty interval and treats explicit infinities as endpoint
+// values.
+func (i Interval[T]) IsFullyUnbounded() bool {
+	return !i.IsCanonicalEmpty() && i.lower.IsUnbounded() && i.upper.IsUnbounded()
+}
+
 // Contains reports membership, requiring both endpoint conditions.
 func (i Interval[T]) Contains(value T) bool {
 	if i.compare == nil {

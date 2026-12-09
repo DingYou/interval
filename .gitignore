@@ -21,3 +21,4 @@
 **/.fleet
 
 /.local-docs/
+.codegraph

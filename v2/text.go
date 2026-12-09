@@ -51,23 +51,37 @@ func (i Interval[T]) Format(format func(T) string) string {
 // literal escaping; surrounding unquoted whitespace is ignored. Endpoint decoder
 // errors are wrapped and remain accessible through errors.Is/errors.As.
 func Parse[T any](text string, decode func(string) (T, error), compare func(T, T) int) (Interval[T], error) {
-	return parse(text, decode, compare, nil)
-}
-
-// aliases handles optional unquoted endpoint syntax before finite decoding.
-func parse[T any](text string, decode func(string) (T, error), compare func(T, T) int, aliases func(raw string, lower, closed bool) (matched bool, err error)) (Interval[T], error) {
 	if compare == nil {
 		return Empty[T](), ErrNilCompare
 	}
+	lower, upper, ok, err := parseBounds(text, decode, nil)
+	if !ok {
+		return Empty[T](), err
+	}
+	return New(lower, upper, compare)
+}
+
+// ParseBounds parses interval text using the same syntax as Parse and returns
+// the decoded bounds before ordering and normalization. The ok result is true
+// for a parsed pair, including two unbounded bounds. The explicit "empty" form
+// returns zero bounds, false, and nil. Errors return zero bounds and false.
+// A nil decoder returns ErrNilDecode, including for "empty".
+func ParseBounds[T any](text string, decode func(string) (T, error)) (lower, upper Bound[T], ok bool, err error) {
+	return parseBounds(text, decode, nil)
+}
+
+// aliases handles optional unquoted endpoint syntax before finite decoding.
+func parseBounds[T any](text string, decode func(string) (T, error), aliases func(raw string, lower, closed bool) (matched bool, err error)) (Bound[T], Bound[T], bool, error) {
+	var zero Bound[T]
 	if decode == nil {
-		return Empty[T](), ErrNilDecode
+		return zero, zero, false, ErrNilDecode
 	}
 	text = strings.TrimSpace(text)
 	if text == "empty" {
-		return Empty[T](), nil
+		return zero, zero, false, nil
 	}
 	if len(text) < 3 || (text[0] != '[' && text[0] != '(') || (text[len(text)-1] != ']' && text[len(text)-1] != ')') {
-		return Empty[T](), ErrSyntax
+		return zero, zero, false, ErrSyntax
 	}
 	body := text[1 : len(text)-1]
 	split, quoted, escaped := -1, false, false
@@ -86,13 +100,13 @@ func parse[T any](text string, decode func(string) (T, error), compare func(T, T
 		}
 		if r == ',' && !quoted {
 			if split >= 0 {
-				return Empty[T](), ErrSyntax
+				return zero, zero, false, ErrSyntax
 			}
 			split = j
 		}
 	}
 	if quoted || split < 0 {
-		return Empty[T](), ErrSyntax
+		return zero, zero, false, ErrSyntax
 	}
 	parseBound := func(raw string, lower, closed bool) (Bound[T], error) {
 		raw = strings.TrimSpace(raw)
@@ -128,13 +142,13 @@ func parse[T any](text string, decode func(string) (T, error), compare func(T, T
 	}
 	lower, err := parseBound(body[:split], true, text[0] == '[')
 	if err != nil {
-		return Empty[T](), fmt.Errorf("interval: lower endpoint: %w", err)
+		return zero, zero, false, fmt.Errorf("interval: lower endpoint: %w", err)
 	}
 	upper, err := parseBound(body[split+1:], false, text[len(text)-1] == ']')
 	if err != nil {
-		return Empty[T](), fmt.Errorf("interval: upper endpoint: %w", err)
+		return zero, zero, false, fmt.Errorf("interval: upper endpoint: %w", err)
 	}
-	return New(lower, upper, compare)
+	return lower, upper, true, nil
 }
 
 // TimeInclusive copies a non-nil time into a closed finite endpoint.
@@ -184,7 +198,11 @@ func ParseTime(text string) (Interval[time.Time], error) {
 		return true, ErrSyntax
 	}
 	decode := func(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano, s) }
-	return parse(text, decode, time.Time.Compare, aliases)
+	lower, upper, ok, err := parseBounds(text, decode, aliases)
+	if !ok {
+		return Empty[time.Time](), err
+	}
+	return Time(lower, upper)
 }
 
 // FormatTime formats time endpoints as RFC3339Nano, preserving fractional seconds.
